@@ -334,6 +334,9 @@ function setControlsCollapsed(collapsed) {
 
 function applySavedSettingsAfterNavigation() {
   applySavedSettingsToState();
+  recomputeNavigationFromPosition({updateHeading: false});
+  recomputeNavaidsFromPosition();
+  recomputeAirportsFromPosition();
   applySavedSettingsToControls();
   syncRangeOptionLabels();
   syncLayerControls();
@@ -1757,8 +1760,8 @@ function drawWaypoints(view) {
   ctx.save();
   clipToAzimuth(view);
   state.waypoints.forEach((wp) => {
-    const screen = toScreen(wp, view);
-    if (!screen.visible) return;
+    const screen = routePointToScreen(wp, view);
+    if (!screen?.visible) return;
 
     const active = wp.id === state.nextWaypoint || wp.kind === 'active';
     const color = colors.green;
