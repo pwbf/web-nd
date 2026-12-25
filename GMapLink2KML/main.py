@@ -10,7 +10,7 @@ import requests
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from bs4 import BeautifulSoup
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, urlunparse
 
 KML_NS = "http://www.opengis.net/kml/2.2"
 GX_NS = "http://www.google.com/kml/ext/2.2"
@@ -62,6 +62,38 @@ def validate_google_url(url):
     if parsed.scheme != "https" or not is_allowed_google_host(parsed.hostname):
         raise ValueError("URL must be an HTTPS Google Maps or goo.gl URL")
     return url
+
+
+def drop_query_param(url, param):
+    parsed = urlparse(url)
+    kept = []
+    for part in parsed.query.split("&"):
+        if not part:
+            continue
+        key = part.split("=", 1)[0]
+        if key != param:
+            kept.append(part)
+    return urlunparse(parsed._replace(query="&".join(kept)))
+
+
+def parse_maps_json(raw):
+    if isinstance(raw, bytes):
+        try:
+            raw = raw.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise ValueError("Google Maps directions response was not JSON") from error
+
+    text = raw.lstrip()
+    if text.startswith(")]}'"):
+        text = text[4:]
+
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as error:
+        preview = text[:40].replace("\n", " ")
+        raise ValueError(
+            f"Google Maps directions response was not JSON: {preview!r}"
+        ) from error
 
 
 def polite_pause():
@@ -414,13 +446,11 @@ if __name__ == "__main__":
         "&hl=zh-TW",
         "&hl=en-us"
     )
+    next_stage_uri = drop_query_param(next_stage_uri, "sig")
+    validate_google_url(next_stage_uri)
 
     nav_info = google_get(session, next_stage_uri, referer=redirect_web.url)
-    raw = nav_info.text
-    if raw.startswith(")]}'"):
-        raw = raw[4:]
-
-    data = json.loads(raw)
+    data = parse_maps_json(nav_info.content)
     with open("output.json", "w", encoding="utf-8") as f:
         json.dump(data, f, indent=4, ensure_ascii=False)
 

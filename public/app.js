@@ -282,9 +282,7 @@ function applySavedSettingsToState() {
   if (typeof savedSettings.showAirports === 'boolean') {
     state.showAirports = savedSettings.showAirports;
   }
-  if (typeof savedSettings.showCourseRoute === 'boolean') {
-    state.showCourseRoute = savedSettings.showCourseRoute;
-  }
+  state.showCourseRoute = true;
   if (Number.isFinite(Number(savedSettings.latitude)) && Number.isFinite(Number(savedSettings.longitude))) {
     state.currentPosition = {
       ...(state.currentPosition || {}),
@@ -494,7 +492,7 @@ function syncLayerToggles() {
   const activeLayer = activeMapLayer();
   els.layerButtons.forEach((button) => {
     const layer = button.dataset.layerToggle;
-    const active = layer === 'csrt' ? state.showCourseRoute !== false : layer === activeLayer;
+    const active = !button.disabled && layer === activeLayer;
     button.classList.toggle('active', active);
     button.setAttribute('aria-pressed', String(active));
   });
@@ -2139,17 +2137,7 @@ els.showAirports.addEventListener('change', (event) => {
 els.layerButtons.forEach((button) => {
   button.addEventListener('click', () => {
     const layer = button.dataset.layerToggle;
-    if (layer === 'csrt') {
-      state.showCourseRoute = state.showCourseRoute === false;
-      if (state.showCourseRoute) {
-        applyExclusiveMapLayer(null);
-      } else {
-        syncLayerControls();
-      }
-      saveSettings();
-      return;
-    }
-    if (button.disabled || layer === 'wpt') return;
+    if (button.disabled || layer === 'csrt' || layer === 'wpt') return;
     applyExclusiveMapLayer(activeMapLayer() === layer ? null : layer);
     saveSettings();
   });
