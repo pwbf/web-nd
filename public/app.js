@@ -781,7 +781,11 @@ async function importGoogleMapsRoute() {
     const response = await fetch('/api/gmap/import', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({url}),
+      body: JSON.stringify({
+        url,
+        lat: state.currentPosition?.lat,
+        lon: state.currentPosition?.lon,
+      }),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'Import failed');

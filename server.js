@@ -452,7 +452,28 @@ function runProcess(command, args, options = {}) {
   });
 }
 
-async function importGmapWithLocalTool(url) {
+function parseImportOrigin(body) {
+  const lat = Number(body?.lat);
+  const lon = Number(body?.lon);
+  if (Number.isFinite(lat) && Number.isFinite(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) {
+    return {lat, lon};
+  }
+
+  const fallbackLat = Number(navigationState?.currentPosition?.lat);
+  const fallbackLon = Number(navigationState?.currentPosition?.lon);
+  if (
+    Number.isFinite(fallbackLat)
+    && Number.isFinite(fallbackLon)
+    && fallbackLat >= -90 && fallbackLat <= 90
+    && fallbackLon >= -180 && fallbackLon <= 180
+  ) {
+    return {lat: fallbackLat, lon: fallbackLon};
+  }
+
+  return null;
+}
+
+async function importGmapWithLocalTool(url, origin = null) {
   if (!localGmapImportAvailable()) {
     throw new Error('Local GMapLink2KML tool is not available');
   }
@@ -461,7 +482,11 @@ async function importGmapWithLocalTool(url) {
   try {
     copyLocalGmapToolFile(workDir, 'main.py');
     copyLocalGmapToolFile(workDir, 'sample.kml');
-    const result = await runProcess(GMAP_LOCAL_PYTHON, ['main.py', url], {
+    const args = ['main.py', url];
+    if (origin) {
+      args.push(String(origin.lat), String(origin.lon));
+    }
+    const result = await runProcess(GMAP_LOCAL_PYTHON, args, {
       cwd: workDir,
       timeoutMs: GMAP_LOCAL_TIMEOUT_MS,
     });
@@ -988,7 +1013,7 @@ app.post('/api/gmap/import', async (req, res) => {
       return;
     }
     if (!nebulaGmapImportConfigured()) {
-      const result = await importGmapWithLocalTool(url);
+      const result = await importGmapWithLocalTool(url, parseImportOrigin(req.body));
       result.files.forEach((file) => recordKmlOwner(file, req.clientSessionId, 'google-maps-local'));
       res.json(result);
       return;

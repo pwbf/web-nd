@@ -10,7 +10,7 @@ import requests
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from bs4 import BeautifulSoup
-from urllib.parse import urljoin, urlparse, urlunparse
+from urllib.parse import quote, unquote, urljoin, urlparse, urlunparse
 
 KML_NS = "http://www.opengis.net/kml/2.2"
 GX_NS = "http://www.google.com/kml/ext/2.2"
@@ -74,6 +74,75 @@ def drop_query_param(url, param):
         if key != param:
             kept.append(part)
     return urlunparse(parsed._replace(query="&".join(kept)))
+
+
+def get_query_param(url, param):
+    parsed = urlparse(url)
+    for part in parsed.query.split("&"):
+        if not part:
+            continue
+        key, _, value = part.partition("=")
+        if key == param:
+            return unquote(value)
+    return None
+
+
+def set_query_param(url, param, value):
+    parsed = urlparse(url)
+    encoded = quote(value, safe="")
+    replaced = False
+    kept = []
+    for part in parsed.query.split("&"):
+        if not part:
+            continue
+        key = part.split("=", 1)[0]
+        if key == param:
+            kept.append(f"{param}={encoded}")
+            replaced = True
+        else:
+            kept.append(part)
+    if not replaced:
+        kept.append(f"{param}={encoded}")
+    return urlunparse(parsed._replace(query="&".join(kept)))
+
+
+def parse_origin_args(argv):
+    if len(argv) < 4:
+        return None
+
+    try:
+        lat = float(argv[2])
+        lon = float(argv[3])
+    except ValueError as error:
+        raise ValueError("Origin latitude and longitude must be numbers") from error
+
+    if not -90 <= lat <= 90 or not -180 <= lon <= 180:
+        raise ValueError("Origin latitude or longitude is out of range")
+
+    return lat, lon
+
+
+def directions_pb_missing_origin(url):
+    pb = get_query_param(url, "pb") or ""
+    return pb.startswith("!1m0")
+
+
+def inject_directions_origin(url, lat, lon):
+    pb = get_query_param(url, "pb")
+    if not pb:
+        raise ValueError("Google Maps directions URL is missing a pb parameter")
+    if not pb.startswith("!1m0"):
+        return url
+
+    origin_pb = f"!1m4!3m2!3d{lat:.7f}!4d{lon:.7f}!6e3"
+    return set_query_param(url, "pb", origin_pb + pb[4:])
+
+
+def route_geometry_missing(data):
+    try:
+        return data[0][7] is None
+    except (TypeError, IndexError):
+        return True
 
 
 def parse_maps_json(raw):
@@ -377,6 +446,8 @@ def decode_delta_coordinates(route_geometry):
 def extract_route_coordinates(data, route_index=PRIMARY_ROUTE_INDEX):
     try:
         routes = data[0][7]
+        if routes is None:
+            raise TypeError("missing route geometry")
         route_geometry = routes[route_index]
     except (TypeError, IndexError):
         raise ValueError("No encoded route geometry found in Google Maps response")
@@ -404,13 +475,14 @@ def write_route_outputs(coords):
     return simplified_coords, output_path
 
 
-if __name__ == "__main__":
+def main():
 
     if len(sys.argv) < 2:
         print("Insufficient argument, require Google Map shared uri, output.json, or gps_only.json")
         sys.exit(1)
 
     gmap_uri = sys.argv[1]
+    origin = parse_origin_args(sys.argv)
 
     if gmap_uri.endswith(".json"):
         coords = load_coordinates(gmap_uri)
@@ -449,10 +521,23 @@ if __name__ == "__main__":
     next_stage_uri = drop_query_param(next_stage_uri, "sig")
     validate_google_url(next_stage_uri)
 
+    if directions_pb_missing_origin(next_stage_uri):
+        if origin is None:
+            raise ValueError(
+                "Google Maps link has a destination but no start point"
+            )
+        next_stage_uri = inject_directions_origin(next_stage_uri, origin[0], origin[1])
+        validate_google_url(next_stage_uri)
+        print(f"Using origin {origin[0]:.6f},{origin[1]:.6f} for destination-only Google Maps link")
+
     nav_info = google_get(session, next_stage_uri, referer=redirect_web.url)
     data = parse_maps_json(nav_info.content)
+
     with open("output.json", "w", encoding="utf-8") as f:
         json.dump(data, f, indent=4, ensure_ascii=False)
+
+    if route_geometry_missing(data):
+        raise ValueError("No encoded route geometry found in Google Maps response")
 
     coords = extract_route_coordinates(data)
 
@@ -464,3 +549,11 @@ if __name__ == "__main__":
     print(f"Wrote {output_path}")
 
     sys.exit(0)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        print(error, file=sys.stderr)
+        sys.exit(1)
